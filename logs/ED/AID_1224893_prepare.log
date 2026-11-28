@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\Run_experiment.py", line 74, in <module>
+    from xgboost import XGBClassifier
+ModuleNotFoundError: No module named 'xgboost'

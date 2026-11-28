@@ -82,6 +82,7 @@ from src.VSA_conversion import VSA_conversion
 from src.embeddings import getEmbedding
 from src import utilities
 from src.result_naming import short_dataset_name, run_tag
+from src.paper_metrics import paper_metrics
 from models.graphcnnVSA_Binding_FULL import GraphCNN
 
 EPS_LEVELS = (0.30, 0.20, 0.10, 0.05)
@@ -301,8 +302,14 @@ def cross_conformal_pvalues(fold_cal_scores, fold_test_scores, n_per_class):
     return pvals
 
 
-def cp_metrics(pvals, y, eps):
-    """Validity = per-class error rate <= eps. Efficiency = singleton rate."""
+def cp_metrics(pvals, y, eps, extra=True):
+    """Validity = per-class error rate <= eps. Efficiency = singleton rate.
+
+    With extra=True the row also carries everything else the paper reports
+    (prediction-set shape, point-prediction scores, a binomial validity
+    test); see src/paper_metrics.py. The tuning objective passes
+    extra=False, so the search still optimises exactly what it did before.
+    """
     pred = pvals > eps
     singleton = pred.sum(axis=1) == 1
     covered = pred[np.arange(len(y)), y]
@@ -312,6 +319,8 @@ def cp_metrics(pvals, y, eps):
         out[f'err_{nm}'] = float(1 - covered[m].mean()) if m.sum() else np.nan
         out[f'eff_{nm}'] = float(singleton[m].mean()) if m.sum() else np.nan
     out['valid'] = bool(out['err_active'] <= eps and out['err_inactive'] <= eps)
+    if extra:
+        out.update(paper_metrics(pvals, y, eps))
     return out
 
 
@@ -421,7 +430,7 @@ def main():
             cal = {c: 1 - pc[y_train[inner_cal] == c, c] for c in (0, 1)}
             npc = {c: int((y_train[inner_cal] == c).sum()) for c in (0, 1)}
             pv = cross_conformal_pvalues([cal], [1 - pe], npc)
-            r = cp_metrics(pv, y_train[t0_rows], 0.2)
+            r = cp_metrics(pv, y_train[t0_rows], 0.2, extra=False)
             return r['eff'] - (0.0 if r['valid'] else 1.0)   # invalid is disqualifying
 
         study = optuna.create_study(
