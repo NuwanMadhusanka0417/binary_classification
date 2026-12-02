@@ -1,4 +1,11 @@
-Traceback (most recent call last):
-  File "C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\Run_experiment.py", line 74, in <module>
-    from xgboost import XGBClassifier
-ModuleNotFoundError: No module named 'xgboost'
+C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\msc_new\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.tr_0.2_1.txt: renaming column 1 ('PUBCHEM_CIDxxx') -> 'id'
+C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\msc_new\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.tr_0.2_1.txt: renaming column 2 ('class') -> 'target'
+C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\msc_new\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.tr_0.2_1.txt: renaming column 3 ('std_SMILES') -> 'smiles'
+C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\msc_new\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.tr_0.2_1.txt: 3789 molecules, 101 active (0.027)
+C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\msc_new\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.te_0.2_1.txt: renaming column 1 ('PUBCHEM_CIDxxx') -> 'id'
+C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\msc_new\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.te_0.2_1.txt: renaming column 2 ('class') -> 'target'
+C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\msc_new\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.te_0.2_1.txt: renaming column 3 ('std_SMILES') -> 'smiles'
+C:\Users\22390013@students.ltu.edu.au\OneDrive - LA TROBE UNIVERSITY\Projects\Binary_classification\msc_new\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.te_0.2_1.txt: 948 molecules, 25 active (0.026)
+features rdkit: X_train (3789, 96)  X_test (948, 96)
+splits: wrote splits\AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.tr_0.2_1.txt_seed42.json (10 folds, 101 active of 3789)
+prepared AID_1224893_datatable.csv_pivot_class_std_smi_no_stereochem_no_salt.data.tr_0.2_1.txt: features=rdkit nf=7 dim=500; splits ready
