@@ -14,7 +14,7 @@
 # Called by nci/make_commands.py as either:
 #   /bin/bash <this> <root> <threads> <log> <python> <args...>
 #   /bin/bash <this> <root> <threads> <log> <python> <script.py> <args...>
-# The first form remains backward compatible and runs Run_experiment.py.
+# The first form remains backward compatible and runs untuned_classifier.py.
 # =============================================================================
 set -u
 
@@ -28,7 +28,7 @@ THREADS=$2
 LOG=$3
 PY=$4
 shift 4
-SCRIPT=Run_experiment.py
+SCRIPT=untuned_classifier.py
 case ${1:-} in
     -*) ;;
     '') ;;

@@ -2,7 +2,7 @@
 '''
 collect_results.py -- merge every per-run metrics file into one table.
 
-Run_experiment.py writes one file per run to <root>/metrics/<group>/<run_id>.csv
+untuned_classifier.py writes one file per run to <root>/metrics/<group>/<run_id>.csv
 (4 rows, one per confidence level). This script concatenates them so Figures
 1-3 are a groupby over one DataFrame.
 

@@ -1,58 +1,25 @@
-#!/usr/bin/env python
-'''
-run_experiment.py -- one run of the GVFA conformal experiment.
+"""
+pipeline.py -- everything a run does apart from choosing hyperparameters.
 
-Replaces GVFA_class_main.py, GVFA_with_Traditional_feature_class.py and
-..._bundling.py, which were ~80% identical and had already drifted apart (the
-shallow-copy bug exists in the first but not the other two, so GVFA-alone and
-concatenation numbers came from different encoders).
+There are three ways to choose them, and so three entry points:
 
-    --features gvfa    GVFA hypervectors alone
-    --features concat  96 RDKit descriptors || GVFA           <- best in the draft
-    --features bundle  RP(96 descriptors) + GVFA, L2-normalised
-    --features rdkit   96 RDKit descriptors alone  <- the Fig 1 baseline, which
-                                                      no existing script produces
+    untuned_classifier.py   library defaults
+    tuned_classifier.py     one fixed set reused for every dataset
+    tuning_classifier.py    an Optuna search per dataset
 
-Protocol (this is what changes the numbers):
-  * k-fold cross-conformal. Every training point is calibration exactly once,
-    so n_cal is the whole training set instead of 20% of it. Needed because a
-    single 80/20 split leaves ~2 actives on the smallest ED datasets, where a
-    singleton prediction is then arithmetically impossible.
-  * fit / tune / calib are three disjoint sets. Early stopping sees `tune`,
-    never `calib`. That leak is the reason the draft's validity is optimistic.
-  * splits are generated once per (dataset, seed) and shared by all 54
-    configurations, so a difference between configurations is attributable to
-    the configuration and not to split noise.
-  * embeddings and descriptors are cached to .npy, which is what makes the
-    Optuna grid affordable.
+Each one is a few dozen lines: it declares its own flags, then hands a
+`chooser` to execute() below. Everything else -- cached features, the shared
+splits, the cross-conformal fold loop, the metrics, the three output files --
+happens here, once.
 
-Usage:
-  python run_experiment.py -i train.txt -p test.txt --features concat \
-      --dim 500 --clf xgb --seed 42 --folds 10 [--tune 40] [--group tox21]
-      [--node-features 18]
-
-  --node-features 7   original 7 node features (src/create_graphs.py), default
-  --node-features 18  the 18 Table 1 node features (src/create_graph_new.py),
-                      computed on the original SMILES molecule. Only the input
-                      to the encoder changes; projection, GraphCNN and the
-                      conformal protocol are identical.
-
-Outputs (one set of files per run, nothing is appended, so parallel cluster
-jobs cannot corrupt each other):
-
-  results/metrics/<group>/<run_id>.csv            4 rows, one per confidence level
-  results/pvalues/<group>/<run_id>_p-values.csv   per-molecule p-values (test set)
-  results/configs/<group>/<run_id>.json           every setting, classifier params,
-                                                  package versions, host, PBS job
-
-  run_id = <dataset>_<features>[_nf<N>_dim<D>]_<clf>[_bal][_tune<T>]_seed<S>_k<K>
-           __<YYYYmmdd-HHMMSS>[_job<PBS id>]
-  e.g.     AID_743122_gvfa_nf18_dim500_xgb_seed42_k10__20261109-185214_job123456
-
-  python collect_results.py   merges results/metrics/**.csv into one table.
-  --results-dir changes the root; --out additionally appends to one CSV (legacy).
-'''
-
+That is deliberate. The three scripts this project started from
+(GVFA_class_main.py, GVFA_with_Traditional_feature_class.py and
+..._bundling.py) were about 80% identical, drifted apart, and ended up
+encoding GVFA-alone and concatenated features differently -- so numbers that
+were compared in the draft had not in fact come from the same encoder. The
+whole point of one shared pipeline is that a tuned, fixed and untuned run can
+only differ in the hyperparameters, never in the protocol.
+"""
 import argparse
 import json
 import os
@@ -83,6 +50,7 @@ from src.embeddings import getEmbedding
 from src import utilities
 from src.result_naming import short_dataset_name, run_tag
 from src.paper_metrics import paper_metrics
+from src.hyperparams import load_fixed_params
 from models.graphcnnVSA_Binding_FULL import GraphCNN
 
 EPS_LEVELS = (0.30, 0.20, 0.10, 0.05)
@@ -253,19 +221,44 @@ def xgb_default(pos_weight, eval_metric):
                 subsample=0.8, colsample_bytree=0.8, reg_lambda=1.0, reg_alpha=0.0)
 
 
-def build(clf, params, balance):
+def build(clf, params, balance, fixed=None):
+    """The classifier for one fold.
+
+    `fixed` is a dict of hyperparameters to use instead of the defaults below
+    (--clf-params). It is applied last, so it overrides the defaults but never
+    the protocol settings this script owns: n_jobs, random_state and the
+    class_weight that --balance decides. Passing those in `fixed` would make a
+    run differ from its siblings in something other than hyperparameters, so
+    they are dropped with a warning by load_fixed_params().
+    """
+    fixed = dict(fixed or {})
     if clf == 'xgb':
-        return XGBClassifier(**params)
+        p = dict(params)
+        p.update(fixed)
+        return XGBClassifier(**p)
     if clf == 'rf':
+        kw = dict(n_estimators=500)
+        kw.update(fixed)
         return RandomForestClassifier(
-            n_estimators=500, n_jobs=N_JOBS, random_state=42,  # was unseeded
+            **kw, n_jobs=N_JOBS, random_state=42,              # was unseeded
             class_weight='balanced_subsample' if balance else None)
     if clf == 'lr':
+        kw = dict(max_iter=2000)
+        kw.update(fixed)
+        # liblinear is the only solver here that takes an l1 penalty, and it
+        # is what the tuned runs used, so fixed l1 values stay reproducible
+        if kw.get('penalty') == 'l1':
+            kw.setdefault('solver', 'liblinear')
         return make_pipeline(                                  # was unscaled
             SimpleImputer(strategy='median'), StandardScaler(),
-            LogisticRegression(max_iter=2000, random_state=0,
+            LogisticRegression(**kw, random_state=0,
                                class_weight='balanced' if balance else None))
     raise ValueError(clf)
+
+
+# FIXED_ALLOWED, FIXED_REFUSED and load_fixed_params live in
+# src/hyperparams.py, imported above, so that export_tuned_params.py can read
+# a parameter file without importing xgboost, torch and rdkit.
 
 
 def fit(model, clf, X, y, fit_rows, tune_rows):
@@ -325,8 +318,14 @@ def cp_metrics(pvals, y, eps, extra=True):
 
 
 # ===========================================================================
-def main():
-    ap = argparse.ArgumentParser()
+# shared command line
+# ===========================================================================
+def add_common_args(ap):
+    """Every flag that is the same whichever way hyperparameters are chosen.
+
+    The three entry points add only their own: nothing extra for untuned,
+    --clf-params for tuned, --trials for tuning.
+    """
     ap.add_argument('-i', '--infile', required=True)
     ap.add_argument('-p', '--predfile', required=True)
     ap.add_argument('--features', required=True,
@@ -338,7 +337,6 @@ def main():
     ap.add_argument('--clf', default='xgb', choices=['xgb', 'rf', 'lr'])
     ap.add_argument('--seed', type=int, default=42)
     ap.add_argument('--folds', type=int, default=10)
-    ap.add_argument('--tune', type=int, default=0, help='Optuna trials (0 = off)')
     ap.add_argument('--balance', action='store_true')
     ap.add_argument('--eval-metric', default='aucpr', choices=['aucpr', 'logloss'])
     ap.add_argument('--group', default='')
@@ -356,9 +354,48 @@ def main():
     ap.add_argument('--prepare-only', action='store_true',
                     help='build and cache the feature blocks and the splits, '
                          'then stop (no classifier, no results). Used by the '
-                         'cluster sweep so parallel runs only read caches.')
-    args = ap.parse_args()
+                         'sweep runners so parallel runs only read caches.')
+    return ap
 
+
+class Choice:
+    """What a chooser returns: how this run's hyperparameters were decided.
+
+    params     dict passed to build(); only XGBoost reads it
+    fixed      dict overriding the per-classifier defaults, or None
+    tune_info  record of a search (n_trials, best_value, best_params), or None
+    mode       'untuned' | 'tuned' | 'tuning'; goes in the tag and metrics
+    """
+
+    def __init__(self, params, fixed=None, tune_info=None, mode='untuned'):
+        self.params, self.fixed = params, fixed
+        self.tune_info, self.mode = tune_info, mode
+
+    @property
+    def n_trials(self):
+        return int((self.tune_info or {}).get('n_trials', 0))
+
+
+class Context:
+    """Everything a chooser may need to run a search before the folds start."""
+
+    def __init__(self, args, splits, X_tr, bundle_fn, y_train, pos_weight,
+                 defaults):
+        self.args, self.splits = args, splits
+        self.X_tr, self.bundle_fn = X_tr, bundle_fn
+        self.y_train, self.pos_weight = y_train, pos_weight
+        self.defaults = defaults
+
+
+# ===========================================================================
+# one full run
+# ===========================================================================
+def execute(args, chooser):
+    """Load, encode, choose hyperparameters, cross-conformal, write results.
+
+    `chooser(Context) -> Choice` is the only thing that differs between the
+    three entry points.
+    """
     global N_JOBS
     N_JOBS = args.n_jobs
     torch.set_num_threads(args.n_jobs)
@@ -406,45 +443,12 @@ def main():
     n_per_class = {c: int((y_train == c).sum()) for c in (0, 1)}
     pos_weight = n_per_class[0] / max(n_per_class[1], 1) if args.balance else 1.0
 
-    # ---- optional tuning, on fold 0's fit rows only -----------------------
-    params = xgb_default(pos_weight, args.eval_metric)
-    tune_info = None
-    if args.tune and args.clf == 'xgb':
-        import optuna
-        from sklearn.model_selection import train_test_split
-        optuna.logging.set_verbosity(optuna.logging.WARNING)
-
-        f0, t0_rows, _ = fold_indices(splits, 0)
-        Xt = X_tr if X_tr is not None else bundle_fn(f0)[0]
-        inner_fit, inner_cal = train_test_split(
-            f0, test_size=0.25, stratify=y_train[f0], random_state=args.seed + 1)
-        inner_fit, inner_es = train_test_split(
-            inner_fit, test_size=0.2, stratify=y_train[inner_fit],
-            random_state=args.seed + 1)
-
-        def objective(trial):
-            m = XGBClassifier(**xgb_space(trial, pos_weight, args.eval_metric))
-            m.fit(Xt[inner_fit], y_train[inner_fit],
-                  eval_set=[(Xt[inner_es], y_train[inner_es])], verbose=False)
-            pc, pe = m.predict_proba(Xt[inner_cal]), m.predict_proba(Xt[t0_rows])
-            cal = {c: 1 - pc[y_train[inner_cal] == c, c] for c in (0, 1)}
-            npc = {c: int((y_train[inner_cal] == c).sum()) for c in (0, 1)}
-            pv = cross_conformal_pvalues([cal], [1 - pe], npc)
-            r = cp_metrics(pv, y_train[t0_rows], 0.2, extra=False)
-            return r['eff'] - (0.0 if r['valid'] else 1.0)   # invalid is disqualifying
-
-        study = optuna.create_study(
-            direction='maximize',
-            sampler=optuna.samplers.TPESampler(seed=args.seed))
-        study.optimize(objective, n_trials=args.tune)
-        print(f'optuna best {study.best_value:.4f}: {study.best_params}')
-        # The trials searched colsample_bynode with colsample_bytree at its
-        # XGBoost default of 1.0; the default dict sets 0.8. Reset it so the
-        # model that runs is the one the winning trial actually evaluated.
-        params['colsample_bytree'] = 1.0
-        params.update(study.best_params)
-        tune_info = {'n_trials': args.tune, 'best_value': study.best_value,
-                     'best_params': study.best_params}
+    # ---- how this run's hyperparameters are chosen ------------------------
+    defaults = xgb_default(pos_weight, args.eval_metric)
+    choice = chooser(Context(args, splits, X_tr, bundle_fn, y_train,
+                             pos_weight, defaults))
+    params, fixed_params = choice.params, choice.fixed
+    tune_info, mode = choice.tune_info, choice.mode
 
     # ---- cross-conformal loop --------------------------------------------
     fold_cal, fold_test = [], []
@@ -453,7 +457,7 @@ def main():
         if bundle_fn is not None:
             X_tr, X_te = bundle_fn(f_fit)        # refit per fold, no calib leak
 
-        model = build(args.clf, params, args.balance)
+        model = build(args.clf, params, args.balance, fixed_params)
         model = fit(model, args.clf, X_tr, y_train, f_fit, f_tune)
 
         p_cal = model.predict_proba(X_tr[f_cal])
@@ -466,8 +470,9 @@ def main():
     # ---- report -----------------------------------------------------------
     group = args.group or 'nogroup'
     dataset = short_dataset_name(args.infile)
+    n_trials = choice.n_trials
     tag = run_tag(dataset, args.features, args.node_features, args.dim, args.clf,
-                  args.balance, args.tune, args.seed, args.folds)
+                  args.balance, n_trials, args.seed, args.folds, mode=mode)
     root = Path(args.results_dir)
     metrics_dir = root / 'metrics' / group
     pval_dir = Path(args.pval_dir) if args.pval_dir else root / 'pvalues' / group
@@ -477,7 +482,6 @@ def main():
     run_id = new_run_id(tag, t0, metrics_dir)
     started = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t0))
     runtime = round(time.time() - t0, 1)
-    tuned = tune_info is not None
     clf_params = classifier_params(model)
 
     pval_path = pval_dir / f'{run_id}_p-values.csv'
@@ -495,7 +499,11 @@ def main():
                  dim=args.dim if args.features != 'rdkit' else 0,
                  node_features=args.node_features if args.features != 'rdkit' else 0,
                  clf=args.clf, seed=args.seed, folds=args.folds,
-                 tuned=tuned, n_trials=args.tune if tuned else 0,
+                 # `tuned` means a search ran in THIS run, as it always has
+                 tuned=(mode == 'tuning'), n_trials=n_trials,
+                 # which of the three ways chose this run's hyperparameters
+                 mode=mode,
+                 objective=(tune_info or {}).get('objective', ''),
                  balance=args.balance,
                  eval_metric=args.eval_metric if args.clf == 'xgb' else '',
                  n_train=len(y_train), n_active_train=n_per_class[1],
@@ -518,6 +526,7 @@ def main():
               'runtime_s': runtime, 'dataset': dataset,
               'train_file': str(args.infile), 'test_file': str(args.predfile),
               'args': vars(args), 'classifier_params': clf_params,
+              'mode': mode, 'fixed_params': fixed_params,
               'tuning': tune_info, 'eps_levels': list(EPS_LEVELS),
               'feasible': {str(k): bool(v) for k, v in feasible.items()},
               'n_train': len(y_train), 'n_active_train': n_per_class[1],
@@ -543,7 +552,3 @@ def main():
                 return
         metrics.to_csv(out, mode='a', index=False, header=not out.exists())
         print(f'appended {len(rows)} rows to {out}')
-
-
-if __name__ == '__main__':
-    main()

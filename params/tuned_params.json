@@ -1,0 +1,45 @@
+{
+  "_note": "median/modal tuned hyperparameters pooled over [100], 35 runs",
+  "_source_runs": 35,
+  "_datasets": [
+    "AID_1347036",
+    "AID_720719",
+    "AID_743053",
+    "AID_743077",
+    "AID_743122",
+    "HTSFP10_2314",
+    "HTSFP10_463190",
+    "tox21_NR-AR",
+    "tox21_NR-AR-LBD",
+    "tox21_NR-AhR",
+    "tox21_NR-ER-LBD",
+    "tox21_NR-PPAR-gamma",
+    "tox21_SR-ATAD5",
+    "tox21_SR-HSE",
+    "tox21_SR-p53"
+  ],
+  "rf": {
+    "bootstrap": false,
+    "max_depth": 8,
+    "max_features": "log2",
+    "min_samples_leaf": 7,
+    "min_samples_split": 10,
+    "n_estimators": 600
+  },
+  "xgb": {
+    "colsample_bynode": 0.5798640387931357,
+    "gamma": 2.96475728095903,
+    "learning_rate": 0.044207413119892805,
+    "max_depth": 7,
+    "min_child_weight": 7,
+    "reg_alpha": 0.007831727065693354,
+    "reg_lambda": 0.5653582185567871,
+    "subsample": 0.822314717080982
+  },
+  "lr": {
+    "C": 0.10558813779064824,
+    "fit_intercept": false,
+    "penalty": "l2",
+    "tol": 9.0771943700096e-05
+  }
+}

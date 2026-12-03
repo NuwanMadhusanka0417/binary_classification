@@ -14,12 +14,21 @@ Three stages, in order:
 Stages 1 and 2 always run one at a time, because they write the shared
 caches. Stage 3 only reads them, so with --workers N it runs N tasks at once.
 
-Two modes:
-  untuned (default)    Run_experiment.py, the 54-combination grid
-  --tune-trials N      Run_other_classifier_tuning.py: Optuna-tuned RF, LR
-                       and XGB, N trials each, all selected by the same
-                       conformal objective. The baseline is tuned CP/RF on the
-                       96 RDKit descriptors.
+Three modes -- the three ways a run's hyperparameters can be chosen:
+
+  (default)            UNTUNED. untuned_classifier.py with library
+                       defaults, the same for every dataset.
+  --fixed-params FILE  FIXED. untuned_classifier.py with one set of
+                       hyperparameters supplied for all datasets: "tune once,
+                       apply everywhere". Make the file with
+                       export_tuned_params.py. Costs about as much as untuned.
+  --tune-trials N      TUNED. tuning_classifier.py: N Optuna trials per
+                       dataset, every classifier selected by the same
+                       conformal objective. Far the most expensive.
+
+Each mode writes to its own results root and carries its own run tag
+(nothing / _fixed / _tune<N>), so the three never collide and can be
+compared against each other afterwards.
 
 Finished work is skipped (a run is finished when its metrics CSV exists), so
 stopping with Ctrl-C and starting again continues where it left off. In tuned
@@ -35,6 +44,12 @@ Examples (from the project root):
   # tuned concat, nf18, dims 100/500/1000, all three classifiers + baseline
   python run_local.py --groups ED tox21 HTSFP10 --only-known --tune-trials 50 \\
       --features concat --node-features 18 --balance 1 --dims 100 500 1000
+
+  # the same grid with one fixed tuned parameter set, reused everywhere
+  python export_tuned_params.py
+  python run_local.py --groups ED tox21 HTSFP10 --only-known \\
+      --fixed-params params/tuned_params.json \\
+      --features concat --node-features 18 --balance 0 --dims 100 500 1000
 
   # the same, LR only, 12 single-threaded tasks at once (liblinear does not
   # use more than one core, so run several)
@@ -57,9 +72,14 @@ sys.path.insert(0, str(ROOT / 'nci'))
 from src.result_naming import short_dataset_name, run_tag          # noqa: E402
 from make_commands import (GROUP_FOLDERS, dataset_pairs,           # noqa: E402
                            embedded, finished, prepared)
+from src.result_naming import MODES                                # noqa: E402
 
-UNTUNED_SCRIPT = 'Run_experiment.py'
-TUNING_SCRIPT = 'Run_other_classifier_tuning.py'
+# one entry point per way of choosing hyperparameters; --mode / --tune-trials
+# / --fixed-params pick between them. Stages 1 and 2 only build caches, so
+# they always go through the untuned one.
+MODE_SCRIPT = {'untuned': 'untuned_classifier.py',   # defaults
+               'tuned': 'tuned_classifier.py',       # reuse a set
+               'tuning': 'tuning_classifier.py'}     # search per dataset
 
 
 def known_datasets(results_parent):
@@ -95,7 +115,8 @@ def build_worklist(args, done_roots, cache_dir):
             print('no all_results_merged.csv -- --only-known ignored')
 
     tuned = args.tune_trials > 0
-    base_clfs = args.baseline_clfs or (['rf'] if tuned else args.clfs)
+    fixed = bool(args.fixed_params)
+    base_clfs = args.baseline_clfs or (['rf'] if tuned or fixed else args.clfs)
     work, n_total, n_done = [], 0, 0
     for group in args.groups:
         for tr, te in dataset_pairs(group, GROUP_FOLDERS[group]):
@@ -127,12 +148,9 @@ def build_worklist(args, done_roots, cache_dir):
                 grid += [(('rdkit', 7, 0), clf) for clf in base_clfs]
             for ((feat, nf, dim), clf), bal in itertools.product(
                     grid, args.balance):
-                if tuned:
-                    trials = args.tune_trials
-                else:
-                    trials = args.tune if clf == 'xgb' else 0
+                trials = args.tune_trials if tuned else 0
                 tag = run_tag(ds, feat, nf, dim, clf, bool(bal), trials,
-                              args.seed, args.folds)
+                              args.seed, args.folds, mode=args.mode)
                 n_total += 1
                 if any(finished(r, group, tag) for r in done_roots):
                     n_done += 1
@@ -144,8 +162,8 @@ def build_worklist(args, done_roots, cache_dir):
                     extra += ['--balance']
                 if tuned:
                     extra += ['--trials', str(trials)]
-                elif trials:
-                    extra += ['--tune', str(trials)]
+                if fixed:
+                    extra += ['--clf-params', args.fixed_params]
                 work.append((3, tag, extra, tr, te, group))
 
     # stage order first, then by size inside a stage. Sequentially, cheapest
@@ -164,7 +182,9 @@ def build_worklist(args, done_roots, cache_dir):
 
 
 def command(args, stage, extra, tr, te, group):
-    script = TUNING_SCRIPT if (stage == 3 and args.tune_trials) else UNTUNED_SCRIPT
+    # stages 1-2 build the shared caches: no classifier runs, so the untuned
+    # entry point does them whichever mode this invocation is in
+    script = MODE_SCRIPT['untuned' if stage < 3 else args.mode]
     return [args.python, str(ROOT / script),
             '-i', str(tr), '-p', str(te), '--group', group,
             '--seed', str(args.seed), '--folds', str(args.folds),
@@ -216,12 +236,17 @@ def main():
                          'classifier otherwise)')
     ap.add_argument('--baseline-only', action='store_true',
                     help='the rdkit baseline and its prepare step, nothing else')
+    ap.add_argument('--mode', choices=MODES, default=None,
+                    help='which of the three ways to choose hyperparameters: '
+                         'untuned (defaults), tuned (reuse a set, needs '
+                         '--fixed-params), tuning (search, uses --tune-trials). '
+                         'Inferred from those two flags if not given.')
     ap.add_argument('--tune-trials', type=int, default=0,
-                    help='> 0: tuned mode, N Optuna trials per run for every '
-                         'classifier, via Run_other_classifier_tuning.py')
-    ap.add_argument('--tune', type=int, default=0,
-                    help='untuned mode only: Optuna trials for xgb inside '
-                         'Run_experiment.py; leave at 0')
+                    help='tuning mode: Optuna trials per run (default 50 when '
+                         '--mode tuning is given without it)')
+    ap.add_argument('--fixed-params', default=None, metavar='JSON_FILE',
+                    help='tuned mode: the hyperparameter set to reuse for '
+                         'every dataset, from export_tuned_params.py')
     ap.add_argument('--seed', type=int, default=42)
     ap.add_argument('--folds', type=int, default=10)
     ap.add_argument('--n-jobs', type=int, default=0,
@@ -229,8 +254,9 @@ def main():
     ap.add_argument('--workers', type=int, default=1,
                     help='stage-3 tasks run at once (stages 1-2 stay serial)')
     ap.add_argument('--results-dir', default=None,
-                    help='where NEW runs write (default: results/results, or '
-                         'results/results_tuned in tuned mode)')
+                    help='where NEW runs write; default is one root per '
+                         'mode: results/results, results/results_tuned, '
+                         'results/results_tuning')
     ap.add_argument('--done-roots', nargs='*', default=None,
                     help='roots to search for already-finished runs; default: '
                          'every results/*/metrics tree, or only the results '
@@ -249,12 +275,40 @@ def main():
                     help='carry on after a task fails instead of stopping')
     args = ap.parse_args()
 
-    tuned = args.tune_trials > 0
-    if tuned and args.tune:
-        raise SystemExit('--tune is the untuned-mode xgb option; in tuned mode '
-                         'use --tune-trials only')
+    # --mode is the switch; the two flags imply it when it is left out, so
+    # older commands keep working
+    if args.mode is None:
+        args.mode = ('tuning' if args.tune_trials > 0 else
+                     'tuned' if args.fixed_params else 'untuned')
+    if args.mode == 'tuning' and args.tune_trials <= 0:
+        args.tune_trials = 50
+    if args.mode != 'tuning' and args.tune_trials > 0:
+        raise SystemExit(f'--tune-trials only applies to --mode tuning, '
+                         f'not --mode {args.mode}')
+    if args.mode == 'tuned' and not args.fixed_params:
+        raise SystemExit('--mode tuned reuses an existing hyperparameter set: '
+                         'pass --fixed-params <file> (make it with '
+                         'export_tuned_params.py)')
+    if args.mode != 'tuned' and args.fixed_params:
+        raise SystemExit(f'--fixed-params only applies to --mode tuned, '
+                         f'not --mode {args.mode}')
+    tuned = args.mode == 'tuning'
+    fixed = args.mode == 'tuned'
+    if fixed:
+        p = ROOT / args.fixed_params
+        if not (p.exists() or Path(args.fixed_params).exists()):
+            raise SystemExit(f'--fixed-params file not found: '
+                             f'{args.fixed_params}. Make it with '
+                             f'export_tuned_params.py')
+        # validate once here, so a bad file fails now and not 300 runs in
+        from src.hyperparams import load_fixed_params
+        for c in args.clfs:
+            load_fixed_params(args.fixed_params, c, warn=lambda *_: None)
     if args.results_dir is None:
-        args.results_dir = 'results/results_tuned' if tuned else 'results/results'
+        # one root per mode, so a mode's finished work is unambiguous
+        args.results_dir = {'untuned': 'results/results',
+                            'tuned': 'results/results_tuned',
+                            'tuning': 'results/results_tuning'}[args.mode]
     args.workers = max(1, args.workers)
     if args.n_jobs <= 0:
         args.n_jobs = max(1, ((os.cpu_count() or 2) - 2) // args.workers)
@@ -269,7 +323,9 @@ def main():
 
     if args.done_roots is not None:
         done_roots = [ROOT / r for r in args.done_roots]
-    elif tuned:
+    elif tuned or fixed:
+        # only this mode's own root counts as finished work: an untuned run
+        # elsewhere is a different experiment, not this one already done
         done_roots = []
     else:
         done_roots = discover_done_roots(ROOT / 'results')
@@ -278,7 +334,10 @@ def main():
 
     work, n_total, n_done = build_worklist(args, done_roots, cache_dir)
     by_stage = {s: sum(1 for w in work if w[0] == s) for s in (1, 2, 3)}
-    print(f'mode           : {"tuned, %d trials" % args.tune_trials if tuned else "untuned"}')
+    mode_text = ('tuning: %d Optuna trials per run' % args.tune_trials if tuned
+                 else 'tuned: reusing %s' % args.fixed_params if fixed
+                 else 'untuned: library defaults')
+    print(f'mode           : {mode_text}')
     print(f'writing to     : {args.results_dir}')
     print(f'skip-test roots: {len(done_roots)} '
           f'({", ".join(r.name for r in done_roots[:4])}'

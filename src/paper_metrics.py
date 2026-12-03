@@ -2,7 +2,7 @@
 paper_metrics.py -- everything the paper reports that the conformal metrics
 alone do not carry.
 
-cp_metrics() in Run_experiment.py gives efficiency, the two per-class error
+cp_metrics() in untuned_classifier.py gives efficiency, the two per-class error
 rates and the strict validity flag. Three things the paper needs are missing
 from that set:
 
@@ -36,7 +36,7 @@ import numpy as np
 # The tuning objective every Optuna trial is scored by, and its name. The name
 # is written into every tuned run's metrics, so figures and tables can accept
 # only runs tuned this way: earlier runs (the Windows pilot, the Gadi XGB
-# studies made by Run_experiment.py --tune) share run names with the current
+# studies made by untuned_classifier.py --tune) share run names with the current
 # ones but were selected by the old strict-validity objective.
 OBJECTIVE_EPS = 0.20
 OBJECTIVE_NAME = 'eff - 1[binomial overshoot, alpha 0.05]'

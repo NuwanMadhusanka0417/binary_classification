@@ -46,7 +46,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--eps', type=float, default=0.20)
     ap.add_argument('--merged', default='results/all_results_merged.csv')
-    ap.add_argument('--tuned-root', default='results/results_tuned')
+    ap.add_argument('--tuned-root', default='results/results_tuning',
+                    help='runs to compare against untuned; default is the '
+                         'per-dataset searches (mode tuning). Pass '
+                         'results/results_tuned for the reused-set runs.')
     ap.add_argument('--out', default='results/tuned_vs_untuned.csv')
     a = ap.parse_args()
 

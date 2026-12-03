@@ -62,10 +62,10 @@ class StageFourCommandTests(unittest.TestCase):
             self.assertEqual(len(stage3), 111)
             self.assertEqual(len(stage4), 111)
             self.assertTrue(all(
-                ' Run_other_classifier_tuning.py -i ' in line
+                ' tuning_classifier.py -i ' in line
                 for line in stage4))
             self.assertTrue(all(
-                ' Run_other_classifier_tuning.py ' not in line
+                ' tuning_classifier.py ' not in line
                 for line in stage1 + stage2 + stage3))
             self.assertTrue(all(
                 not any(char in line for char in ['"', "'", '&&', ' > '])

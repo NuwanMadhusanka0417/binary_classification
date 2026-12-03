@@ -1,6 +1,6 @@
 # results/
 
-Written by `Run_experiment.py`. One set of three files per run; nothing is
+Written by `untuned_classifier.py`. One set of three files per run; nothing is
 appended, so parallel PBS jobs never write to the same file.
 
 ```
@@ -36,6 +36,39 @@ Example: `AID_743122_gvfa_nf18_dim500_xgb_seed42_k10__20261109-185214_job123456.
 
 The part before `__` is also stored as the `tag` column, so repeats of the same
 setting share a `tag` and differ in `run_id`.
+
+## The three hyperparameter modes
+
+A run chooses its classifier hyperparameters in exactly one of three ways.
+Each writes to its own root and carries its own tag, so they never collide:
+
+| mode | entry point | how | tag | results root |
+|---|---|---|---|---|
+| `untuned` | `untuned_classifier.py` | library defaults, same for every dataset | *(no marker)* | `results/results` |
+| `tuned` | `tuned_classifier.py` | one set reused everywhere (`--clf-params`) | `_tuned` | `results/results_tuned` |
+| `tuning` | `tuning_classifier.py` | Optuna search on each dataset (`--trials`) | `_tune<N>` | `results/results_tuning` |
+
+All three share `src/pipeline.py`, so runs differ only in the
+hyperparameters, never in features, splits, calibration or output format.
+`run_local.py --mode untuned|tuned|tuning` runs any of them over a grid.
+
+The `mode` column records which one produced each row. The older `tuned`
+boolean still means "a search ran in this run", i.e. `mode == 'tuning'`.
+`make_figures.py` plots one mode at a time (`--tuned` for searches, `--fixed`
+for reused sets, neither for untuned), because a reused-set run also has
+`tuned=False` and would otherwise be averaged in with the untuned runs.
+
+Build a parameter file for `tuned` mode from finished searches:
+
+```bash
+python export_tuned_params.py                      # -> params/tuned_params.json
+python export_tuned_params.py --per-dim            # one file per dimension
+python export_tuned_params.py --dataset AID_743077 # one dataset's own values
+```
+
+It reduces the per-dataset choices to one value each (median for numeric,
+most frequent for categorical) and prints the spread so you can see how much
+the datasets disagreed.
 
 ## Metrics columns
 

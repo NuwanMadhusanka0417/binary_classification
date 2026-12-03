@@ -59,7 +59,7 @@ def finished(results_dir, group, tag):
     return any((results_dir / 'metrics' / group).glob(f'{tag}__*.csv'))
 
 
-# cache / split names must match Run_experiment.py and src/load_data.split_path
+# cache / split names must match untuned_classifier.py and src/load_data.split_path
 def prepared(cache_dir, name, seed):
     return (all((cache_dir / f'{name}_{s}_desc96.npy').exists() for s in ('train', 'test'))
             and (ROOT / 'splits' / f'{name}_seed{seed}.json').exists())
@@ -206,7 +206,7 @@ def main():
                         cost,
                         command(
                             tr, te, group, f'{log_dir}/{tag}.log', extra,
-                            script='Run_other_classifier_tuning.py',
+                            script='tuning_classifier.py',
                             results_dir=args.tuning_results_dir),
                     ))
 
