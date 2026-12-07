@@ -35,6 +35,7 @@ import os
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
@@ -190,6 +191,21 @@ def main():
 
     if not args.no_enrich:
         df, _, _ = enrich(df, pval_of_run)
+
+    # `mode` says which of the three ways chose a run's hyperparameters, but
+    # runs that finished before the column existed do not carry it. Left
+    # empty, every one of those would read as 'untuned', and the finished
+    # per-dataset searches would drop out of the tuned figures without a
+    # word. Fill them from what those rows do carry: a search set tuned=True.
+    if 'mode' not in df.columns:
+        df['mode'] = pd.NA
+    missing = df['mode'].isna()
+    if missing.any():
+        was_tuned = df.loc[missing, 'tuned'].astype(str).str.lower().isin(
+            ('true', '1', '1.0'))
+        df.loc[missing, 'mode'] = np.where(was_tuned, 'tuning', 'untuned')
+        print(f'mode: filled {int(missing.sum())} row(s) that predate the '
+              f'column ({df.loc[missing, "mode"].value_counts().to_dict()})')
 
     out = (Path(args.out) if args.out
            else ROOT / 'results' / 'all_results_merged.csv')

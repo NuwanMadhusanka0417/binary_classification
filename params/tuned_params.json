@@ -1,6 +1,10 @@
 {
-  "_note": "median/modal tuned hyperparameters pooled over [100], 35 runs",
+  "_note": "median/modal tuned hyperparameters pooled over dims [100], 35 searches",
+  "_objective": "eff - 1[binomial overshoot, alpha 0.05]",
   "_source_runs": 35,
+  "_dims": [
+    100
+  ],
   "_datasets": [
     "AID_1347036",
     "AID_720719",
